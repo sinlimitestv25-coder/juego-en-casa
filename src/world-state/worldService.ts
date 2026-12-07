@@ -1,4 +1,6 @@
 import { createClient } from "@/lib/supabase/client";
+import { isDemoMode } from "@/lib/config";
+import * as demo from "@/lib/demo/demoStore";
 import { PlacedTile, Resources, WorldStateRecord } from "@/core-family/types";
 
 const DEFAULT_INVENTORY: Resources = { wood: 15, stone: 10, fiber: 5 };
@@ -43,6 +45,7 @@ function toRecord(row: Record<string, unknown>, tiles: PlacedTile[]): WorldState
 }
 
 export async function loadKidWorldState(familyId: string, kidId: string): Promise<WorldStateRecord> {
+  if (isDemoMode()) return demo.demoLoadWorld(kidId);
   const supabase = createClient();
 
   const { data, error } = await supabase
@@ -89,6 +92,11 @@ export async function saveKidWorldProgress(params: {
   currentZone?: "camp" | "expedition";
 }): Promise<void> {
   const { familyId, kidId, inventory, tiles, energyBalance, currentZone = "camp" } = params;
+
+  if (isDemoMode()) {
+    demo.demoSaveWorld(kidId, inventory, tiles, energyBalance);
+    return;
+  }
 
   const cleanInventory: Resources = {
     wood: Math.max(0, Math.floor(inventory.wood)),

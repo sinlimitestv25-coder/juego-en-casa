@@ -7,13 +7,14 @@ import { WorldCanvas } from "@/components/game/WorldCanvas";
 import { KidMissionsDrawer } from "@/components/missions/KidMissionsDrawer";
 import { listActiveMissions, listFamilyProfiles } from "@/core-family/missionService";
 import { MissionRecord, PlacedTile, ProfileRecord, Resources, WorldStateRecord } from "@/core-family/types";
+import { getDefaultFamilyId } from "@/lib/config";
 import { loadKidWorldState, loadLocalWorldBackup, saveKidWorldProgress } from "@/world-state/worldService";
 
 function PlayContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const familyId = searchParams.get("familyId") ?? process.env.NEXT_PUBLIC_DEFAULT_FAMILY_ID ?? "";
+  const familyId = searchParams.get("familyId") ?? getDefaultFamilyId();
   const requestedKidId = searchParams.get("kidId") ?? "";
 
   const [profile, setProfile] = useState<ProfileRecord | null>(null);

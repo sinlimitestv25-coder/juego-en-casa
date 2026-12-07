@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { listFamilyProfiles } from "@/core-family/missionService";
 import { ProfileRecord } from "@/core-family/types";
+import { isDemoMode } from "@/lib/config";
 import { isParentUnlocked, setParentUnlocked, verifyParentPin } from "@/core-family/pinAuth";
 
 interface ProfileSelectorProps {
@@ -97,6 +98,11 @@ export function ProfileSelector({ familyId }: ProfileSelectorProps) {
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-8 text-slate-100 space-y-6">
+      {isDemoMode() && (
+        <div className="rounded-xl bg-amber-950/70 border border-amber-700/60 px-4 py-2 text-xs text-amber-200">
+          <strong>Modo demo:</strong> datos ficticios guardados solo en este navegador. PIN parental de prueba: <strong>1234</strong>.
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-white">¿Quién va a jugar?</h1>

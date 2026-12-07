@@ -3,11 +3,12 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ParentDashboard } from "@/components/parent/ParentDashboard";
+import { getDefaultFamilyId } from "@/lib/config";
 import { isParentUnlocked } from "@/core-family/pinAuth";
 
 export default function ParentPage() {
   const router = useRouter();
-  const familyId = process.env.NEXT_PUBLIC_DEFAULT_FAMILY_ID ?? "";
+  const familyId = getDefaultFamilyId();
   const [allowed, setAllowed] = useState(false);
 
   useEffect(() => {

@@ -8,6 +8,8 @@ import {
   listPendingMissionLogs,
   rejectMissionLog,
 } from "@/core-family/missionService";
+import { isDemoMode } from "@/lib/config";
+import { demoReset } from "@/lib/demo/demoStore";
 import { MissionCategory, MissionLogWithDetails, ProfileRecord } from "@/core-family/types";
 
 interface ParentDashboardProps {
@@ -138,6 +140,21 @@ export function ParentDashboard({ familyId, reviewerProfileId, onBackHome }: Par
           <button type="button" onClick={refreshData} className="rounded-xl bg-slate-800 hover:bg-slate-700 px-3.5 py-2 text-xs font-medium">
             Actualizar
           </button>
+          {isDemoMode() && (
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm("¿Reiniciar todos los datos de la demo?")) {
+                  demoReset();
+                  setStatusMessage("Demo reiniciada.");
+                  void refreshData();
+                }
+              }}
+              className="rounded-xl bg-rose-900/70 hover:bg-rose-800 px-3.5 py-2 text-xs font-medium text-rose-100"
+            >
+              Reiniciar demo
+            </button>
+          )}
           {onBackHome && (
             <button type="button" onClick={onBackHome} className="rounded-xl bg-amber-500 hover:bg-amber-400 px-3.5 py-2 text-xs font-semibold text-slate-950">
               Volver a Perfiles

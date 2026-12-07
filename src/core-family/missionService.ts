@@ -1,4 +1,6 @@
 import { createClient } from "@/lib/supabase/client";
+import { isDemoMode } from "@/lib/config";
+import * as demo from "@/lib/demo/demoStore";
 import {
   MissionCategory,
   MissionLogWithDetails,
@@ -18,6 +20,7 @@ function normalizeResources(raw: unknown): Resources {
 }
 
 export async function listFamilyProfiles(familyId: string): Promise<ProfileRecord[]> {
+  if (isDemoMode()) return demo.demoListProfiles();
   const supabase = createClient();
   const { data, error } = await supabase
     .from("profiles")
@@ -34,6 +37,7 @@ export async function listActiveMissions(
   familyId: string,
   kidId?: string
 ): Promise<MissionRecord[]> {
+  if (isDemoMode()) return demo.demoListActiveMissions(kidId);
   const supabase = createClient();
   let query = supabase
     .from("missions")
@@ -62,6 +66,7 @@ export async function submitMissionForApproval(params: {
   kidNote?: string;
   proofUrl?: string | null;
 }): Promise<void> {
+  if (isDemoMode()) return demo.demoSubmitMission(params.missionId, params.kidId, params.kidNote);
   const supabase = createClient();
   const { error } = await supabase.from("mission_logs").insert({
     family_id: params.familyId,
@@ -78,6 +83,7 @@ export async function submitMissionForApproval(params: {
 export async function listPendingMissionLogs(
   familyId: string
 ): Promise<MissionLogWithDetails[]> {
+  if (isDemoMode()) return demo.demoListPendingLogs();
   const supabase = createClient();
 
   const { data, error } = await supabase
@@ -149,6 +155,7 @@ export async function approveMissionLog(params: {
   reviewerProfileId: string;
   parentNote?: string;
 }): Promise<void> {
+  if (isDemoMode()) return demo.demoApproveLog(params.logId, params.parentNote);
   const supabase = createClient();
   const { error } = await supabase.rpc("approve_mission_log", {
     p_log_id: params.logId,
@@ -164,6 +171,7 @@ export async function rejectMissionLog(params: {
   reviewerProfileId: string;
   parentNote?: string;
 }): Promise<void> {
+  if (isDemoMode()) return demo.demoRejectLog(params.logId, params.parentNote);
   const supabase = createClient();
   const { error } = await supabase
     .from("mission_logs")
@@ -191,6 +199,18 @@ export async function createQuickMission(params: {
   rewardMinutes: number;
   rewardPoints: number;
 }): Promise<void> {
+  if (isDemoMode()) {
+    return demo.demoCreateMission({
+      assignedKidId: params.assignedKidId,
+      title: params.title,
+      category: params.category,
+      recurrence: params.recurrence,
+      rewardResources: params.rewardResources,
+      rewardEnergy: params.rewardEnergy,
+      rewardMinutes: params.rewardMinutes,
+      rewardPoints: params.rewardPoints,
+    });
+  }
   const supabase = createClient();
   const { error } = await supabase.from("missions").insert({
     family_id: params.familyId,
