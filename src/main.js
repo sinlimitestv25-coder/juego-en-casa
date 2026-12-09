@@ -207,13 +207,30 @@ function makeAxe() {
   g.add(handle, blade, edge);
   return g;
 }
-let axe3, handAxe;
+function makePick() {
+  const g = new Group();
+  const handle = new Mesh(new BoxGeometry(0.07, 0.62, 0.07), new MeshBasicMaterial({ color: 0x7a5230 }));
+  handle.position.y = 0.2;
+  const head = new Mesh(new BoxGeometry(0.08, 0.08, 0.52), new MeshBasicMaterial({ color: 0x9aa3ad }));
+  head.position.set(0, 0.46, 0);
+  const tipA = new Mesh(new BoxGeometry(0.07, 0.07, 0.1), new MeshBasicMaterial({ color: 0xdfe5ea }));
+  tipA.position.set(0, 0.42, -0.3);
+  const tipB = tipA.clone(); tipB.position.z = 0.3;
+  g.add(handle, head, tipA, tipB);
+  return g;
+}
+let axe3, handAxe, pick3, handPick;
 {
   axe3 = makeAxe();
   axe3.scale.setScalar(0.9);
   axe3.position.set(0, -0.72, -0.12);
   axe3.rotation.x = -1.2;
   armR.add(axe3);
+  pick3 = makePick();
+  pick3.scale.setScalar(0.9);
+  pick3.position.set(0, -0.72, -0.12);
+  pick3.rotation.x = -1.2;
+  armR.add(pick3);
 }
 
 /* ---------- Mano en primera persona (se dibuja encima de todo) ---------- */
@@ -228,7 +245,10 @@ const hand = new Group();
   handAxe = makeAxe();
   handAxe.position.set(0, 0.03, -0.62);
   handAxe.rotation.set(0.2, 0, 0);
-  hand.add(sleeve, skin, handAxe);
+  handPick = makePick();
+  handPick.position.set(0, 0.03, -0.62);
+  handPick.rotation.set(0.2, 0, 0);
+  hand.add(sleeve, skin, handAxe, handPick);
 }
 hand.scale.setScalar(0.72);
 handScene.add(hand);
@@ -255,10 +275,11 @@ let yaw = 0, pitch = -0.1, third = false, sel = 0;
 const keys = {};
 let locked = false, fallback = false;
 
-function collides(px, py, pz) {
-  const x0 = Math.floor(px - PW), x1 = Math.floor(px + PW);
-  const y0 = Math.floor(py), y1 = Math.floor(py + PH);
-  const z0 = Math.floor(pz - PW), z1 = Math.floor(pz + PW);
+function collides(px, py, pz) { return boxHit(px, py, pz, PW, PH); }
+function boxHit(px, py, pz, hw, hh) {
+  const x0 = Math.floor(px - hw), x1 = Math.floor(px + hw);
+  const y0 = Math.floor(py), y1 = Math.floor(py + hh);
+  const z0 = Math.floor(pz - hw), z1 = Math.floor(pz + hw);
   for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (solid(x, y, z)) return true;
   return false;
 }
@@ -316,7 +337,7 @@ function raycast(o, d, max) {
   });
   let t = 0, face = [0, 0, 0];
   while (t <= max) {
-    if (get(cell[0], cell[1], cell[2])) return { pos: cell.slice(), prev: [cell[0] + face[0], cell[1] + face[1], cell[2] + face[2]] };
+    if (get(cell[0], cell[1], cell[2])) return { dist: t, pos: cell.slice(), prev: [cell[0] + face[0], cell[1] + face[1], cell[2] + face[2]] };
     let a = 0;
     if (tMax[1] < tMax[a]) a = 1;
     if (tMax[2] < tMax[a]) a = 2;
@@ -345,12 +366,16 @@ const inv = {};
 for (const id of HOTBAR) inv[id] = 0;
 // Segundos para romper cada bloque (con la mano / el hacha)
 // Segundos con la mano sola. La madera cuesta mucho: conviene fabricar el hacha.
-const HARD = { 1: 0.7, 2: 0.6, 3: 1.8, 4: 0.5, 5: 6.0, 6: 0.8, 7: 2.0, 8: 1.6, 9: 0.6 };
+const HARD = { 1: 0.7, 2: 0.6, 4: 0.5, 5: 6.0, 6: 0.8, 7: 2.0, 9: 0.6 };
 // Segundos con el hacha (solo cambia madera, hojas y tablones)
 const AXE_T = { 5: 1.2, 6: 0.25, 7: 0.6 };
+// Piedra y ladrillo: SOLO con pico (segundos con pico)
+const PICK_T = { 3: 1.0, 8: 1.0 };
+const needsPick = (id) => PICK_T[id] !== undefined;
 const items = { palo: 0 };
-let hasAxe = false;
-const breakTime = (id) => (hasAxe && AXE_T[id]) || HARD[id];
+let hasAxe = false, hasPick = false, held = 'none';
+const breakTime = (id) => (needsPick(id) ? PICK_T[id] : (hasAxe && AXE_T[id]) || HARD[id]);
+const wantTool = (id) => (needsPick(id) ? (hasPick ? 'pick' : 'none') : (AXE_T[id] && hasAxe ? 'axe' : 'none'));
 
 function breakBlock() {
   if (!target) return false;
@@ -374,6 +399,100 @@ function placeBlock() {
   updateHotbar();
   touchChunks(x, z);
   startSwing();
+}
+
+/* ---------- Monstruos ---------- */
+const monsters = [];
+const MW = 0.35, MH = 1.7, MAX_MONSTERS = 4, HIT_REACH = 3.6;
+let spawnT = 0, attackCd = 0, clickPending = false;
+function makeMonster(x, y, z) {
+  const g = new Group();
+  const parts = [];
+  const add = (w, h, d, c, px, py, pz, pivotTop) => {
+    const geo = new BoxGeometry(w, h, d);
+    if (pivotTop) geo.translate(0, -h / 2, 0);
+    const m = new Mesh(geo, new MeshBasicMaterial({ color: c }));
+    m.position.set(px, py, pz);
+    m.userData.c = c;
+    g.add(m); parts.push(m);
+    return m;
+  };
+  add(0.5, 0.7, 0.28, 0x2f6b3a, 0, 0.95, 0);
+  add(0.5, 0.5, 0.5, 0x5aa84a, 0, 1.55, 0);
+  add(0.1, 0.1, 0.02, 0xff2a2a, -0.12, 1.58, -0.255);
+  add(0.1, 0.1, 0.02, 0xff2a2a, 0.12, 1.58, -0.255);
+  add(0.2, 0.7, 0.22, 0x5aa84a, -0.36, 1.3, 0, true).rotation.x = 1.4;
+  add(0.2, 0.7, 0.22, 0x5aa84a, 0.36, 1.3, 0, true).rotation.x = 1.4;
+  const legL = add(0.24, 0.6, 0.26, 0x24324a, -0.13, 0.6, 0, true);
+  const legR = add(0.24, 0.6, 0.26, 0x24324a, 0.13, 0.6, 0, true);
+  scene.add(g);
+  return { g, parts, legL, legR, x, y, z, vy: 0, kx: 0, kz: 0, hp: 4, flash: 0, t: 0, ground: false };
+}
+function spawnMonster() {
+  for (let i = 0; i < 30; i++) {
+    const a = Math.random() * Math.PI * 2, r = 14 + Math.random() * 18;
+    const x = Math.floor(P.x + Math.cos(a) * r), z = Math.floor(P.z + Math.sin(a) * r);
+    if (x < 3 || z < 3 || x >= W - 3 || z >= D - 3) continue;
+    let y = H - 1;
+    while (y > 0 && !get(x, y, z)) y--;
+    monsters.push(makeMonster(x + 0.5, y + 1.01, z + 0.5));
+    return;
+  }
+}
+function hitMonster(m, dx, dz) {
+  m.hp--; m.flash = 0.2;
+  const l = Math.hypot(dx, dz) || 1;
+  m.kx = (dx / l) * 6; m.kz = (dz / l) * 6; m.vy = 5;
+  if (m.hp <= 0) {
+    scene.remove(m.g);
+    m.parts.forEach((p) => { p.geometry.dispose(); p.material.dispose(); });
+    monsters.splice(monsters.indexOf(m), 1);
+    spawnT = 6;
+  }
+}
+function updateMonsters(dt) {
+  if (monsters.length < MAX_MONSTERS) { spawnT -= dt; if (spawnT <= 0) { spawnMonster(); spawnT = 1.5; } }
+  for (const m of monsters) {
+    const dx = P.x - m.x, dz = P.z - m.z, dist = Math.hypot(dx, dz);
+    let mx = 0, mz = 0;
+    if (dist < 28 && dist > 1.0) { mx = dx / dist; mz = dz / dist; }
+    const vx = mx * 2.2 + m.kx, vz = mz * 2.2 + m.kz;
+    const decay = Math.pow(0.02, dt); m.kx *= decay; m.kz *= decay;
+    let blocked = false;
+    let nx = m.x + vx * dt;
+    if (boxHit(nx, m.y, m.z, MW, MH)) { nx = m.x; blocked = true; }
+    m.x = nx;
+    let nz = m.z + vz * dt;
+    if (boxHit(m.x, m.y, nz, MW, MH)) { nz = m.z; blocked = true; }
+    m.z = nz;
+    m.vy = Math.max(m.vy - 28 * dt, -30);
+    let ny = m.y + m.vy * dt;
+    m.ground = false;
+    if (boxHit(m.x, ny, m.z, MW, MH)) {
+      if (m.vy < 0) { ny = Math.floor(ny) + 1; m.ground = true; } else ny = Math.floor(ny + MH) - MH - 0.001;
+      m.vy = 0;
+    }
+    m.y = ny;
+    if (blocked && m.ground && dist > 1.2) m.vy = 8.2;
+    if (mx || mz) m.t += dt * 8;
+    const sw = Math.sin(m.t) * 0.7;
+    m.legL.rotation.x = sw; m.legR.rotation.x = -sw;
+    m.g.position.set(m.x, m.y, m.z);
+    if (dist > 0.01) m.g.rotation.y = Math.atan2(-dx, -dz);
+    if (m.flash > 0) m.flash -= dt;
+    m.parts.forEach((p) => p.material.color.setHex(m.flash > 0 ? 0xff4040 : p.userData.c));
+  }
+}
+function rayBox(o, d, mn, mx) {
+  let t0 = 0, t1 = Infinity;
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(d[i]) < 1e-9) { if (o[i] < mn[i] || o[i] > mx[i]) return null; continue; }
+    let a = (mn[i] - o[i]) / d[i], b = (mx[i] - o[i]) / d[i];
+    if (a > b) { const t = a; a = b; b = t; }
+    t0 = Math.max(t0, a); t1 = Math.min(t1, b);
+    if (t0 > t1) return null;
+  }
+  return t0;
 }
 
 /* ---------- UI ---------- */
@@ -409,6 +528,11 @@ function selectSlot(i) {
   slots.forEach((s, j) => s.classList.toggle('on', j === sel));
   updateHotbar();
 }
+function flash(txt) {
+  nameEl.textContent = txt;
+  clearTimeout(flash.t);
+  flash.t = setTimeout(updateHotbar, 1600);
+}
 function flashEmpty() {
   nameEl.textContent = 'No tienes ' + BLOCKS[HOTBAR[sel]].name + ': rompe uno para juntar';
   clearTimeout(flashEmpty.t);
@@ -419,16 +543,16 @@ const itemsEl = document.getElementById('items');
 function updateItems() {
   const parts = [];
   if (items.palo > 0) parts.push('Palos: ' + items.palo);
-  parts.push(hasAxe ? 'Hacha \u2714' : 'Sin hacha (mano)');
+  parts.push(hasPick ? 'Pico \u2714' : 'Sin pico');
+  parts.push(hasAxe ? 'Hacha \u2714' : 'Sin hacha');
   itemsEl.textContent = parts.join(' \u00b7 ');
-  handAxe.visible = hasAxe;
-  axe3.visible = hasAxe;
 }
 updateItems();
 
 const RECIPES = [
   { id: 'palos', name: 'Palos \u00d74', needs: [['madera', 2]], give: () => { items.palo += 4; }, done: () => false },
-  { id: 'hacha', name: 'Hacha', needs: [['palo', 2], ['piedra', 3]], give: () => { hasAxe = true; }, done: () => hasAxe },
+  { id: 'pico', name: 'Pico (rompe piedra)', needs: [['palo', 2], ['madera', 3]], give: () => { hasPick = true; held = 'pick'; }, done: () => hasPick },
+  { id: 'hacha', name: 'Hacha (tala r\u00e1pido)', needs: [['palo', 2], ['piedra', 3]], give: () => { hasAxe = true; held = 'axe'; }, done: () => hasAxe },
 ];
 const have = (k) => (k === 'madera' ? inv[5] : k === 'piedra' ? inv[3] : items.palo);
 const take = (k, n) => { if (k === 'madera') inv[5] -= n; else if (k === 'piedra') inv[3] -= n; else items.palo -= n; };
@@ -511,7 +635,7 @@ document.addEventListener('mousemove', (e) => {
 let mining = false;
 canvas.addEventListener('mousedown', (e) => {
   if (!active()) return;
-  if (e.button === 0) { mining = true; startSwing(); }
+  if (e.button === 0) { mining = true; clickPending = true; startSwing(); }
   else if (e.button === 2) placeBlock();
 });
 addEventListener('mouseup', (e) => { if (e.button === 0) mining = false; });
@@ -602,15 +726,42 @@ function frame(now) {
   hl.visible = !!target;
   if (target) hl.position.set(target.pos[0] + 0.5, target.pos[1] + 0.5, target.pos[2] + 0.5);
 
+  // Monstruos: apuntar y pegar (con cualquier herramienta o la mano)
+  updateMonsters(dt);
+  let mHit = null, mDist = Infinity;
+  if (active()) {
+    for (const m of monsters) {
+      const t = rayBox(eye, d, [m.x - 0.4, m.y, m.z - 0.4], [m.x + 0.4, m.y + MH, m.z + 0.4]);
+      if (t !== null && t < HIT_REACH && t < mDist) { mDist = t; mHit = m; }
+    }
+    if (mHit && target && target.dist < mDist) mHit = null;
+  }
+  attackCd -= dt;
+  if (mHit) {
+    hl.visible = false;
+    if ((mining || clickPending) && attackCd <= 0) { hitMonster(mHit, mHit.x - P.x, mHit.z - P.z); attackCd = 0.45; startSwing(); }
+  }
+  clickPending = false;
+
+  // Herramienta en mano segun el bloque apuntado
+  if (target && !mHit) { const w = wantTool(get(target.pos[0], target.pos[1], target.pos[2])); if (w !== 'none') held = w; }
+  handAxe.visible = axe3.visible = hasAxe && held === 'axe';
+  handPick.visible = pick3.visible = hasPick && held === 'pick';
+
   // Romper manteniendo el clic
   let progress = 0;
-  if (mining && target && target.pos[1] > 0) {
+  if (mining && target && !mHit && target.pos[1] > 0) {
     const key = target.pos.join(',');
     if (key !== mineKey) { mineKey = key; mineT = 0; }
     const id = get(target.pos[0], target.pos[1], target.pos[2]);
-    mineT += dt;
-    progress = Math.min(1, mineT / breakTime(id));
-    if (progress >= 1) { breakBlock(); mineKey = null; mineT = 0; progress = 0; }
+    if (needsPick(id) && !hasPick) {
+      flash('Necesitas un pico para romper ' + BLOCKS[id].name);
+      mineT = 0;
+    } else {
+      mineT += dt;
+      progress = Math.min(1, mineT / breakTime(id));
+      if (progress >= 1) { breakBlock(); mineKey = null; mineT = 0; progress = 0; }
+    }
   } else { mineKey = null; mineT = 0; }
   crack.visible = progress > 0;
   if (progress > 0) {
@@ -640,4 +791,4 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // Útil para pruebas
-window.__game = { P, items, get hasAxe() { return hasAxe; }, breakTime, get yaw() { return yaw; }, set yaw(v) { yaw = v; }, set pitch(v) { pitch = v; }, setThird, keys, get target() { return target; }, enterFallback, breakBlock, placeBlock, get: get, inv, setSel: (i) => selectSlot(i) };
+window.__game = { set, P, monsters, spawnMonster, get held() { return held; }, get hasPick() { return hasPick; }, items, get hasAxe() { return hasAxe; }, breakTime, get yaw() { return yaw; }, set yaw(v) { yaw = v; }, set pitch(v) { pitch = v; }, setThird, keys, get target() { return target; }, enterFallback, breakBlock, placeBlock, get: get, inv, setSel: (i) => selectSlot(i) };
