@@ -207,8 +207,9 @@ function makeAxe() {
   g.add(handle, blade, edge);
   return g;
 }
+let axe3, handAxe;
 {
-  const axe3 = makeAxe();
+  axe3 = makeAxe();
   axe3.scale.setScalar(0.9);
   axe3.position.set(0, -0.72, -0.12);
   axe3.rotation.x = -1.2;
@@ -224,10 +225,10 @@ const hand = new Group();
   sleeve.position.set(0, 0, -0.25);
   const skin = new Mesh(new BoxGeometry(0.17, 0.17, 0.2), new MeshBasicMaterial({ color: 0xf0c39a }));
   skin.position.set(0, 0, -0.6);
-  const axe = makeAxe();
-  axe.position.set(0, 0.03, -0.62);
-  axe.rotation.set(0.2, 0, 0);
-  hand.add(sleeve, skin, axe);
+  handAxe = makeAxe();
+  handAxe.position.set(0, 0.03, -0.62);
+  handAxe.rotation.set(0.2, 0, 0);
+  hand.add(sleeve, skin, handAxe);
 }
 hand.scale.setScalar(0.72);
 handScene.add(hand);
@@ -343,9 +344,13 @@ let target = null;
 const inv = {};
 for (const id of HOTBAR) inv[id] = 0;
 // Segundos para romper cada bloque (con la mano / el hacha)
-const HARD = { 1: 0.7, 2: 0.6, 3: 1.8, 4: 0.5, 5: 1.4, 6: 0.3, 7: 1.0, 8: 1.6, 9: 0.6 };
-const AXE_FAST = { 5: 2.8, 6: 2, 7: 2.5 }; // el hacha acelera madera, hojas y tablones
-const breakTime = (id) => HARD[id] / (AXE_FAST[id] || 1);
+// Segundos con la mano sola. La madera cuesta mucho: conviene fabricar el hacha.
+const HARD = { 1: 0.7, 2: 0.6, 3: 1.8, 4: 0.5, 5: 6.0, 6: 0.8, 7: 2.0, 8: 1.6, 9: 0.6 };
+// Segundos con el hacha (solo cambia madera, hojas y tablones)
+const AXE_T = { 5: 1.2, 6: 0.25, 7: 0.6 };
+const items = { palo: 0 };
+let hasAxe = false;
+const breakTime = (id) => (hasAxe && AXE_T[id]) || HARD[id];
 
 function breakBlock() {
   if (!target) return false;
@@ -410,6 +415,63 @@ function flashEmpty() {
   flashEmpty.t = setTimeout(updateHotbar, 1600);
 }
 selectSlot(0);
+const itemsEl = document.getElementById('items');
+function updateItems() {
+  const parts = [];
+  if (items.palo > 0) parts.push('Palos: ' + items.palo);
+  parts.push(hasAxe ? 'Hacha \u2714' : 'Sin hacha (mano)');
+  itemsEl.textContent = parts.join(' \u00b7 ');
+  handAxe.visible = hasAxe;
+  axe3.visible = hasAxe;
+}
+updateItems();
+
+const RECIPES = [
+  { id: 'palos', name: 'Palos \u00d74', needs: [['madera', 2]], give: () => { items.palo += 4; }, done: () => false },
+  { id: 'hacha', name: 'Hacha', needs: [['palo', 2], ['piedra', 3]], give: () => { hasAxe = true; }, done: () => hasAxe },
+];
+const have = (k) => (k === 'madera' ? inv[5] : k === 'piedra' ? inv[3] : items.palo);
+const take = (k, n) => { if (k === 'madera') inv[5] -= n; else if (k === 'piedra') inv[3] -= n; else items.palo -= n; };
+const LABEL = { madera: 'Madera', piedra: 'Piedra', palo: 'Palos' };
+const craftEl = document.getElementById('craft');
+const craftList = document.getElementById('craftlist');
+function renderCraft() {
+  craftList.innerHTML = '';
+  for (const r of RECIPES) {
+    const row = document.createElement('div');
+    row.className = 'rec';
+    const ok = r.needs.every(([k, n]) => have(k) >= n);
+    const txt = document.createElement('div');
+    txt.innerHTML = '<b>' + r.name + '</b><br>' + r.needs.map(([k, n]) =>
+      '<span class="' + (have(k) >= n ? 'y' : 'n') + '">' + LABEL[k] + ' ' + have(k) + '/' + n + '</span>').join(' + ');
+    const btn = document.createElement('button');
+    const done = r.done();
+    btn.textContent = done ? 'Ya la tienes' : 'Fabricar';
+    btn.disabled = done || !ok;
+    btn.addEventListener('click', () => {
+      if (!r.needs.every(([k, n]) => have(k) >= n) || r.done()) return;
+      r.needs.forEach(([k, n]) => take(k, n));
+      r.give();
+      updateHotbar(); updateItems(); renderCraft();
+    });
+    row.append(txt, btn);
+    craftList.appendChild(row);
+  }
+}
+let menuOpen = false;
+function setMenu(v) {
+  menuOpen = v;
+  craftEl.style.display = v ? 'flex' : 'none';
+  if (v) {
+    mining = false;
+    for (const k in keys) keys[k] = false;
+    renderCraft();
+    if (document.pointerLockElement) document.exitPointerLock();
+  } else if (!fallback) {
+    lockPointer();
+  }
+}
+document.getElementById('craftclose').addEventListener('click', () => setMenu(false));
 const mineBar = document.getElementById('mine');
 const mineFill = mineBar.firstElementChild;
 const overlay = document.getElementById('overlay');
@@ -434,11 +496,11 @@ function enterFallback() {
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === canvas;
   if (locked) { fallback = false; document.getElementById('fb').style.display = 'none'; }
-  overlay.style.display = (locked || fallback) ? 'none' : 'flex';
+  overlay.style.display = (locked || fallback || menuOpen) ? 'none' : 'flex';
 });
 document.addEventListener('pointerlockerror', enterFallback);
 overlay.addEventListener('click', lockPointer);
-const active = () => locked || fallback;
+const active = () => (locked || fallback) && !menuOpen;
 
 document.addEventListener('mousemove', (e) => {
   if (!locked) return;
@@ -460,6 +522,8 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return;
   keys[e.code] = true;
   if (e.code === 'F5' || e.code === 'KeyV') setThird(!third);
+  if (e.code === 'KeyC' && (locked || fallback || menuOpen)) { setMenu(!menuOpen); return; }
+  if (menuOpen) return;
   if (e.code === 'KeyF') { P.fly = !P.fly; P.vy = 0; }
   if (e.code >= 'Digit1' && e.code <= 'Digit9') selectSlot(+e.code.slice(5) - 1);
 });
@@ -576,4 +640,4 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // Útil para pruebas
-window.__game = { P, get yaw() { return yaw; }, set yaw(v) { yaw = v; }, set pitch(v) { pitch = v; }, setThird, keys, get target() { return target; }, enterFallback, breakBlock, placeBlock, get: get, inv, setSel: (i) => selectSlot(i) };
+window.__game = { P, items, get hasAxe() { return hasAxe; }, breakTime, get yaw() { return yaw; }, set yaw(v) { yaw = v; }, set pitch(v) { pitch = v; }, setThird, keys, get target() { return target; }, enterFallback, breakBlock, placeBlock, get: get, inv, setSel: (i) => selectSlot(i) };
