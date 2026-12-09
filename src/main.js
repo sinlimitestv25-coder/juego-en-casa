@@ -157,6 +157,7 @@ function buildChunk(cx, cz) {
 /* ---------- Escena ---------- */
 const canvas = document.getElementById('c');
 const renderer = new WebGLRenderer({ canvas, antialias: true });
+renderer.autoClear = false;
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const SKY = 0x9ccfff;
 const scene = new Scene();
@@ -195,6 +196,48 @@ part(0.08, 0.08, 0.02, 0x222222, 0.12, 1.58, -0.255);
 part(0.5, 0.7, 0.28, 0x3b82c4, 0, 0.95, 0);                   // torso
 const armL = part(0.2, 0.7, 0.22, 0x3b82c4, -0.36, 1.3, 0, true);
 const armR = part(0.2, 0.7, 0.22, 0x3b82c4, 0.36, 1.3, 0, true);
+function makeAxe() {
+  const g = new Group();
+  const handle = new Mesh(new BoxGeometry(0.07, 0.62, 0.07), new MeshBasicMaterial({ color: 0x7a5230 }));
+  handle.position.y = 0.2;
+  const blade = new Mesh(new BoxGeometry(0.06, 0.24, 0.34), new MeshBasicMaterial({ color: 0xb9c0c8 }));
+  blade.position.set(0, 0.42, -0.14);
+  const edge = new Mesh(new BoxGeometry(0.04, 0.3, 0.06), new MeshBasicMaterial({ color: 0xe9eef3 }));
+  edge.position.set(0, 0.42, -0.33);
+  g.add(handle, blade, edge);
+  return g;
+}
+{
+  const axe3 = makeAxe();
+  axe3.scale.setScalar(0.9);
+  axe3.position.set(0, -0.72, -0.12);
+  axe3.rotation.x = -1.2;
+  armR.add(axe3);
+}
+
+/* ---------- Mano en primera persona (se dibuja encima de todo) ---------- */
+const handScene = new Scene();
+const handCam = new PerspectiveCamera(60, 1, 0.05, 10);
+const hand = new Group();
+{
+  const sleeve = new Mesh(new BoxGeometry(0.17, 0.17, 0.5), new MeshBasicMaterial({ color: 0x3b82c4 }));
+  sleeve.position.set(0, 0, -0.25);
+  const skin = new Mesh(new BoxGeometry(0.17, 0.17, 0.2), new MeshBasicMaterial({ color: 0xf0c39a }));
+  skin.position.set(0, 0, -0.6);
+  const axe = makeAxe();
+  axe.position.set(0, 0.03, -0.62);
+  axe.rotation.set(0.2, 0, 0);
+  hand.add(sleeve, skin, axe);
+}
+hand.scale.setScalar(0.72);
+handScene.add(hand);
+let swing = 0, bobT = 0;
+function startSwing() { if (swing === 0) swing = 0.0001; }
+
+/* ---------- Grietas al romper ---------- */
+const crack = new Mesh(new BoxGeometry(1.012, 1.012, 1.012), new MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthWrite: false }));
+crack.visible = false;
+scene.add(crack);
 const legL = part(0.24, 0.6, 0.26, 0x2d3a8c, -0.13, 0.6, 0, true);
 const legR = part(0.24, 0.6, 0.26, 0x2d3a8c, 0.13, 0.6, 0, true);
 model.visible = false;
@@ -295,20 +338,37 @@ function touchChunks(x, z) {
 }
 
 let target = null;
+
+// Inventario: empieza vacío, se llena al romper bloques
+const inv = {};
+for (const id of HOTBAR) inv[id] = 0;
+// Segundos para romper cada bloque (con la mano / el hacha)
+const HARD = { 1: 0.7, 2: 0.6, 3: 1.8, 4: 0.5, 5: 1.4, 6: 0.3, 7: 1.0, 8: 1.6, 9: 0.6 };
+const AXE_FAST = { 5: 2.8, 6: 2, 7: 2.5 }; // el hacha acelera madera, hojas y tablones
+const breakTime = (id) => HARD[id] / (AXE_FAST[id] || 1);
+
 function breakBlock() {
-  if (!target) return;
+  if (!target) return false;
   const [x, y, z] = target.pos;
-  if (y === 0) return;
+  if (y === 0) return false;
+  const id = get(x, y, z);
   set(x, y, z, 0);
   touchChunks(x, z);
+  if (inv[id] !== undefined) { inv[id]++; updateHotbar(); }
+  return true;
 }
 function placeBlock() {
   if (!target) return;
   const [x, y, z] = target.prev;
+  const id = HOTBAR[sel];
+  if (inv[id] <= 0) { flashEmpty(); return; }
   if (y < 0 || y >= H || get(x, y, z)) return;
-  set(x, y, z, HOTBAR[sel]);
+  set(x, y, z, id);
   if (collides(P.x, P.y, P.z)) { set(x, y, z, 0); return; } // no encerrarse
+  inv[id]--;
+  updateHotbar();
   touchChunks(x, z);
+  startSwing();
 }
 
 /* ---------- UI ---------- */
@@ -323,18 +383,35 @@ const slots = HOTBAR.map((id, i) => {
   sw.style.background = `linear-gradient(${t} 0 35%, ${sd} 35% 100%)`;
   const n = document.createElement('span');
   n.textContent = i + 1;
-  s.append(sw, n);
+  const cnt = document.createElement('b');
+  cnt.className = 'cnt';
+  s.append(sw, n, cnt);
   s.addEventListener('mousedown', (e) => { e.stopPropagation(); selectSlot(i); });
   hotbarEl.appendChild(s);
   return s;
 });
 const nameEl = document.getElementById('bname');
+function updateHotbar() {
+  slots.forEach((s, j) => {
+    const c = inv[HOTBAR[j]];
+    s.querySelector('.cnt').textContent = c > 0 ? c : '';
+    s.classList.toggle('empty', c <= 0);
+  });
+  nameEl.textContent = BLOCKS[HOTBAR[sel]].name + ' × ' + inv[HOTBAR[sel]];
+}
 function selectSlot(i) {
   sel = (i + HOTBAR.length) % HOTBAR.length;
   slots.forEach((s, j) => s.classList.toggle('on', j === sel));
-  nameEl.textContent = BLOCKS[HOTBAR[sel]].name;
+  updateHotbar();
+}
+function flashEmpty() {
+  nameEl.textContent = 'No tienes ' + BLOCKS[HOTBAR[sel]].name + ': rompe uno para juntar';
+  clearTimeout(flashEmpty.t);
+  flashEmpty.t = setTimeout(updateHotbar, 1600);
 }
 selectSlot(0);
+const mineBar = document.getElementById('mine');
+const mineFill = mineBar.firstElementChild;
 const overlay = document.getElementById('overlay');
 const modeEl = document.getElementById('mode');
 function setThird(v) {
@@ -369,11 +446,13 @@ document.addEventListener('mousemove', (e) => {
   pitch -= e.movementY * 0.0022;
   pitch = Math.max(-1.55, Math.min(1.55, pitch));
 });
+let mining = false;
 canvas.addEventListener('mousedown', (e) => {
   if (!active()) return;
-  if (e.button === 0) breakBlock();
+  if (e.button === 0) { mining = true; startSwing(); }
   else if (e.button === 2) placeBlock();
 });
+addEventListener('mouseup', (e) => { if (e.button === 0) mining = false; });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('wheel', (e) => { if (active()) selectSlot(sel + (e.deltaY > 0 ? 1 : -1)); }, { passive: true });
 addEventListener('keydown', (e) => {
@@ -385,12 +464,14 @@ addEventListener('keydown', (e) => {
   if (e.code >= 'Digit1' && e.code <= 'Digit9') selectSlot(+e.code.slice(5) - 1);
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
-addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; mining = false; });
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
+  handCam.aspect = camera.aspect;
+  handCam.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
 resize();
@@ -406,6 +487,7 @@ for (let cx = 0; cx < CX; cx++) for (let cz = 0; cz < CZ; cz++) rebuild(cx, cz);
 }
 
 /* ---------- Bucle ---------- */
+let mineKey = null, mineT = 0;
 let last = performance.now(), walkT = 0, fpsAcc = 0, fpsN = 0;
 const fpsEl = document.getElementById('fps');
 function frame(now) {
@@ -448,7 +530,7 @@ function frame(now) {
     if (moving && P.ground) walkT += dt * 9; else walkT *= 0.85;
     const sw = Math.sin(walkT) * 0.8;
     legL.rotation.x = sw; legR.rotation.x = -sw;
-    armL.rotation.x = -sw; armR.rotation.x = sw;
+    armL.rotation.x = -sw; armR.rotation.x = sw - Math.sin(swing * Math.PI) * 1.6;
   }
 
   // Bloque apuntado
@@ -456,9 +538,42 @@ function frame(now) {
   hl.visible = !!target;
   if (target) hl.position.set(target.pos[0] + 0.5, target.pos[1] + 0.5, target.pos[2] + 0.5);
 
+  // Romper manteniendo el clic
+  let progress = 0;
+  if (mining && target && target.pos[1] > 0) {
+    const key = target.pos.join(',');
+    if (key !== mineKey) { mineKey = key; mineT = 0; }
+    const id = get(target.pos[0], target.pos[1], target.pos[2]);
+    mineT += dt;
+    progress = Math.min(1, mineT / breakTime(id));
+    if (progress >= 1) { breakBlock(); mineKey = null; mineT = 0; progress = 0; }
+  } else { mineKey = null; mineT = 0; }
+  crack.visible = progress > 0;
+  if (progress > 0) {
+    crack.position.set(target.pos[0] + 0.5, target.pos[1] + 0.5, target.pos[2] + 0.5);
+    crack.material.opacity = 0.08 + progress * 0.5;
+  }
+  mineBar.style.display = progress > 0 ? 'block' : 'none';
+  mineFill.style.width = (progress * 100) + '%';
+
+  // Animación del golpe (mientras se mantiene, se repite)
+  if (swing > 0) {
+    swing += dt / 0.36;
+    if (swing >= 1) swing = mining ? 0.0001 : 0;
+  }
+  if (moving && P.ground) bobT += dt * 8;
+  const sv = Math.sin(swing * Math.PI);
+  hand.position.set(0.5 + Math.sin(bobT * 0.5) * 0.012 - sv * 0.05, -0.43 + Math.abs(Math.sin(bobT * 0.5)) * 0.02 - sv * 0.06, -0.3 - sv * 0.12);
+  hand.rotation.set(-0.15 - sv * 1.05, 0.12 + sv * 0.25, -0.1 + sv * 0.15);
+
+  renderer.clear();
   renderer.render(scene, camera);
+  if (!third) {
+    renderer.clearDepth();
+    renderer.render(handScene, handCam);
+  }
 }
 requestAnimationFrame(frame);
 
 // Útil para pruebas
-window.__game = { P, get yaw() { return yaw; }, set yaw(v) { yaw = v; }, set pitch(v) { pitch = v; }, setThird, keys, get target() { return target; }, enterFallback, breakBlock, placeBlock, get: get };
+window.__game = { P, get yaw() { return yaw; }, set yaw(v) { yaw = v; }, set pitch(v) { pitch = v; }, setThird, keys, get target() { return target; }, enterFallback, breakBlock, placeBlock, get: get, inv, setSel: (i) => selectSlot(i) };
